@@ -1,6 +1,21 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
+# 
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{B9E2C4F4-9D86-4230-85CE-82E5E1327FBD}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{DDA8291E-6AE2-4B1D-A0AC-2E86FDE1E077}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CleanArcStack.Domain", "src\CleanArcStack.Domain\CleanArcStack.Domain.csproj", "{506D6F02-48E8-4C17-A978-56699332235D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CleanArcStack.Application", "src\CleanArcStack.Application\CleanArcStack.Application.csproj", "{7004D04B-7A12-4EA2-BCD8-60355BD3FE80}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CleanArcStack.Infrastructure", "src\CleanArcStack.Infrastructure\CleanArcStack.Infrastructure.csproj", "{EAB76DFC-7806-4701-9C55-4C03B29E1CA4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CleanArcStack.API", "src\CleanArcStack.API\CleanArcStack.API.csproj", "{CFE40977-244A-4BE0-B5B6-DB1B3C588118}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CleanArcStack.Unit.Tests", "tests\CleanArcStack.Unit.Tests\CleanArcStack.Unit.Tests.csproj", "{185DCF68-7080-4569-9707-A22D2F26F5C1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CleanArcStack.Integration.Tests", "tests\CleanArcStack.Integration.Tests\CleanArcStack.Integration.Tests.csproj", "{1FCA8332-FC4E-4B5E-B35A-638B6D9E7782}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -8,5 +23,37 @@ Global
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{506D6F02-48E8-4C17-A978-56699332235D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{506D6F02-48E8-4C17-A978-56699332235D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{506D6F02-48E8-4C17-A978-56699332235D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{506D6F02-48E8-4C17-A978-56699332235D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7004D04B-7A12-4EA2-BCD8-60355BD3FE80}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7004D04B-7A12-4EA2-BCD8-60355BD3FE80}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7004D04B-7A12-4EA2-BCD8-60355BD3FE80}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7004D04B-7A12-4EA2-BCD8-60355BD3FE80}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EAB76DFC-7806-4701-9C55-4C03B29E1CA4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EAB76DFC-7806-4701-9C55-4C03B29E1CA4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EAB76DFC-7806-4701-9C55-4C03B29E1CA4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EAB76DFC-7806-4701-9C55-4C03B29E1CA4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CFE40977-244A-4BE0-B5B6-DB1B3C588118}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CFE40977-244A-4BE0-B5B6-DB1B3C588118}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CFE40977-244A-4BE0-B5B6-DB1B3C588118}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CFE40977-244A-4BE0-B5B6-DB1B3C588118}.Release|Any CPU.Build.0 = Release|Any CPU
+		{185DCF68-7080-4569-9707-A22D2F26F5C1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{185DCF68-7080-4569-9707-A22D2F26F5C1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{185DCF68-7080-4569-9707-A22D2F26F5C1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{185DCF68-7080-4569-9707-A22D2F26F5C1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1FCA8332-FC4E-4B5E-B35A-638B6D9E7782}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1FCA8332-FC4E-4B5E-B35A-638B6D9E7782}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1FCA8332-FC4E-4B5E-B35A-638B6D9E7782}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1FCA8332-FC4E-4B5E-B35A-638B6D9E7782}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{506D6F02-48E8-4C17-A978-56699332235D} = {B9E2C4F4-9D86-4230-85CE-82E5E1327FBD}
+		{7004D04B-7A12-4EA2-BCD8-60355BD3FE80} = {B9E2C4F4-9D86-4230-85CE-82E5E1327FBD}
+		{EAB76DFC-7806-4701-9C55-4C03B29E1CA4} = {B9E2C4F4-9D86-4230-85CE-82E5E1327FBD}
+		{CFE40977-244A-4BE0-B5B6-DB1B3C588118} = {B9E2C4F4-9D86-4230-85CE-82E5E1327FBD}
+		{185DCF68-7080-4569-9707-A22D2F26F5C1} = {DDA8291E-6AE2-4B1D-A0AC-2E86FDE1E077}
+		{1FCA8332-FC4E-4B5E-B35A-638B6D9E7782} = {DDA8291E-6AE2-4B1D-A0AC-2E86FDE1E077}
 	EndGlobalSection
 EndGlobal

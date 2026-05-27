@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dotnet build*)",
+      "Bash(dotnet test*)",
+      "Bash(dotnet run*)",
+      "Bash(dotnet ef*)",
+      "Bash(dotnet restore*)",
+      "Bash(dotnet publish*)",
+      "Bash(dotnet format*)",
+      "Bash(docker compose*)",
+      "Bash(docker ps*)",
+      "Bash(docker logs*)",
+      "Bash(find src* -type f*)",
+      "Bash(find tests* -type f*)",
+      "Bash(ls *)",
+      "Bash(cat *)",
+      "Bash(grep -r* src*)",
+      "Bash(grep -r* tests*)",
+      "Bash(mkdir -p *)"
+    ],
+    "deny": [
+      "Bash(rm -rf /)",
+      "Bash(docker rm*)",
+      "Bash(docker rmi*)"
+    ]
+  }
+}
+

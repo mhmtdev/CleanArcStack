@@ -7,6 +7,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- EF Core Design — HealthChecks.UI.InMemory.Storage v9'un EF Core 8 geçişli bağımlılığını ezmek için -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.*">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
     <PackageReference Include="Mediator.Abstractions" Version="2.*" />
     <PackageReference Include="Mediator.SourceGenerator" Version="2.*">
       <PrivateAssets>all</PrivateAssets>

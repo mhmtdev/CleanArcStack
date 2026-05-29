@@ -12,6 +12,9 @@ services:
       - postgres_password
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    ports:
+      # Local geliştirme için host'a aç — dotnet run Host=localhost:5432 ile bağlanır
+      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-cleanarcstack}"]
       interval: 10s
@@ -27,11 +30,15 @@ services:
     restart: unless-stopped
     volumes:
       - redis_data:/data
+    ports:
+      # Local geliştirme için host'a aç
+      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 5s
     networks:
       - backend
 
@@ -40,7 +47,7 @@ services:
     image: rabbitmq:3-management-alpine
     restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-guest}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-cleanarcstack_app}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
     secrets:
       - rabbitmq_password
@@ -53,7 +60,8 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     ports:
-      - "15672:15672"
+      - "5672:5672"   # AMQP — local geliştirme için
+      - "15672:15672" # Management UI
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "ping"]
       interval: 15s
@@ -75,23 +83,22 @@ services:
     secrets:
       - elastic_password
     entrypoint:
-      - /bin/sh
+      - /bin/bash
       - -ec
       - |
         export ELASTIC_PASSWORD="$$(cat /run/secrets/elastic_password)";
-        exec /usr/local/bin/docker-entrypoint.sh
+        exec /usr/local/bin/docker-entrypoint.sh eswrapper
     volumes:
       - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      # Local geliştirme için host'a aç — dotnet run Elasticsearch:Url=http://localhost:9200 ile bağlanır
+      - "9200:9200"
     healthcheck:
-      test:
-        - "CMD-SHELL"
-        - |
-          curl -sf -u "elastic:$$(cat /run/secrets/elastic_password)" \
-            'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1
-      interval: 15s
+      test: [ "CMD-SHELL", "curl -sf -u elastic:$$(cat /run/secrets/elastic_password) 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1" ]
+      interval: 20s
       timeout: 10s
-      retries: 10
-      start_period: 60s
+      retries: 5
+      start_period: 40s
     networks:
       - backend
 
@@ -214,6 +221,9 @@ services:
           -E "output.elasticsearch.password=$${ELASTIC_PASSWORD}" \
           -E apm-server.kibana.enabled=true \
           -E apm-server.kibana.host="http://kibana:5601"
+    ports:
+      # Local geliştirme için host'a aç — dotnet run Telemetry:ApmServerUrl=http://localhost:8200 ile bağlanır
+      - "8200:8200"
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/8200' 2>/dev/null || exit 1"]
       interval: 15s
@@ -246,7 +256,8 @@ services:
     volumes:
       - minio_data:/data
     ports:
-      - "9001:9001"
+      - "9000:9000"   # S3 API — local geliştirme için
+      - "9001:9001"   # MinIO Console
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 15s
@@ -298,9 +309,9 @@ services:
       # ConnectionStrings__DefaultConnection is injected via Docker secret (AddKeyPerFile)
       - RabbitMQ__Host=rabbitmq
       - RabbitMQ__VirtualHost=${RABBITMQ_VHOST:-/}
-      - RabbitMQ__Username=${RABBITMQ_USERNAME:-guest}
-      - Redis__ConnectionString=redis:6379
-      - Elasticsearch__Uri=http://elasticsearch:9200
+      - RabbitMQ__Username=${RABBITMQ_USERNAME:-cleanarcstack_app}
+      - ConnectionStrings__Redis=redis:6379
+      - Elasticsearch__Url=http://elasticsearch:9200
       - Elasticsearch__Username=elastic
       - Elasticsearch__IndexName=${ELASTICSEARCH_INDEX:-cleanarcstack-logs}
       - MinIO__Endpoint=minio:9000
@@ -397,7 +408,8 @@ secrets:
   apm_secret_token:
     file: ${APM_SECRET_TOKEN_FILE:-./.secrets/Apm__SecretToken}
   ConnectionStrings__DefaultConnection:
-    file: ${DB_CONNECTION_STRING_FILE:-./.secrets/ConnectionStrings__DefaultConnection}
+    # Docker API: Host=postgres (iç ağ). Local dev: Host=localhost (.secrets/ taraması ile)
+    file: ${DB_CONNECTION_STRING_FILE:-./.secrets/ConnectionStrings__DefaultConnection.docker}
   Jwt__Secret:
     file: ${JWT_SECRET_FILE:-./.secrets/Jwt__Secret}
   RabbitMQ__Password:
@@ -410,5 +422,3 @@ secrets:
     file: ${MINIO_SECRET_KEY_FILE:-./.secrets/MinIO__SecretKey}
   Telemetry__ApmSecretToken:
     file: ${TELEMETRY_APM_SECRET_TOKEN_FILE:-./.secrets/Telemetry__ApmSecretToken}
-
-

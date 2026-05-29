@@ -1,5 +1,6 @@
 using FluentValidation;
 using Mediator;
+using AppValidationException = CleanArcStack.Application.Common.Exceptions.ValidationException;
 
 namespace CleanArcStack.Application.Common.Behaviors;
 
@@ -26,9 +27,8 @@ public sealed class ValidationBehavior<TRequest, TResponse>(
             .ToList();
 
         if (failures.Count != 0)
-            throw new FluentValidation.ValidationException(failures);
+            throw new AppValidationException(failures);  // Application custom exception → GlobalExceptionHandler → 422
 
         return await next(message, ct);
     }
 }
-

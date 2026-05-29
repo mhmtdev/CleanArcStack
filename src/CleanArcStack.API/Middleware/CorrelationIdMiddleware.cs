@@ -15,7 +15,10 @@ public sealed class CorrelationIdMiddleware(RequestDelegate next)
         context.Items[CorrelationIdHeader] = correlationId.ToString();
         context.Response.Headers.Append(CorrelationIdHeader, correlationId.ToString());
 
-        await next(context);
+        using (Serilog.Context.LogContext.PushProperty("CorrelationId", correlationId.ToString()))
+        {
+            await next(context);
+        }
     }
 }
 

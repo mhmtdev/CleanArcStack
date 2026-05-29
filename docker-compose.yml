@@ -1,0 +1,414 @@
+services:
+
+  # ── PostgreSQL 16 ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cleanarcstack}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-cleanarcstack}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
+
+  # ── Redis 7 ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend
+
+  # ── RabbitMQ 3 ───────────────────────────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-guest}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+    secrets:
+      - rabbitmq_password
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export RABBITMQ_DEFAULT_PASS="$$(cat /run/secrets/rabbitmq_password)";
+        exec docker-entrypoint.sh rabbitmq-server
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - backend
+
+  # ── Elasticsearch 8.12 ───────────────────────────────────────────────────────
+  elasticsearch:
+    image: elasticsearch:8.12.0
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=true
+      - ELASTIC_USERNAME=elastic
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    secrets:
+      - elastic_password
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export ELASTIC_PASSWORD="$$(cat /run/secrets/elastic_password)";
+        exec /usr/local/bin/docker-entrypoint.sh
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - |
+          curl -sf -u "elastic:$$(cat /run/secrets/elastic_password)" \
+            'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      - backend
+
+  # ── Kibana Setup (one-shot) ───────────────────────────────────────────────────
+  kibana-setup:
+    image: elasticsearch:8.12.0
+    restart: "no"
+    secrets:
+      - elastic_password
+      - kibana_system_password
+      - kibana_encryption_key
+      - kibana_security_encryption_key
+      - kibana_reporting_encryption_key
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ELASTIC_PASSWORD="$$(cat /run/secrets/elastic_password)";
+        KIBANA_SYSTEM_PASSWORD="$$(cat /run/secrets/kibana_system_password)";
+
+        echo "Waiting for Elasticsearch...";
+        until curl -sf -u "elastic:$${ELASTIC_PASSWORD}" \
+          'http://elasticsearch:9200/_cluster/health?wait_for_status=yellow&timeout=5s'; do
+          sleep 5;
+        done;
+
+        echo "Setting kibana_system password...";
+        curl -sf -X POST -u "elastic:$${ELASTIC_PASSWORD}" \
+          'http://elasticsearch:9200/_security/user/kibana_system/_password' \
+          -H 'Content-Type: application/json' \
+          -d "{\"password\":\"$${KIBANA_SYSTEM_PASSWORD}\"}";
+
+        echo "Waiting for Kibana...";
+        until curl -sf -u "elastic:$${ELASTIC_PASSWORD}" \
+          'http://kibana:5601/api/status' | grep -q '"level":"available"'; do
+          sleep 5;
+        done;
+
+        echo "Installing APM Fleet integration...";
+        curl -sf -X POST 'http://kibana:5601/api/fleet/setup' \
+          -H 'kbn-xsrf: true' \
+          -u "elastic:$${ELASTIC_PASSWORD}" || true;
+
+        curl -sf -X POST 'http://kibana:5601/api/fleet/epm/packages/apm' \
+          -H 'kbn-xsrf: true' \
+          -H 'Content-Type: application/json' \
+          -u "elastic:$${ELASTIC_PASSWORD}" \
+          -d '{"force":true}' || true;
+
+        echo "Kibana setup complete.";
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_started
+    networks:
+      - backend
+
+  # ── Kibana 8.12 ──────────────────────────────────────────────────────────────
+  kibana:
+    image: kibana:8.12.0
+    restart: unless-stopped
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY_FILE=/run/secrets/kibana_encryption_key
+      - XPACK_SECURITY_ENCRYPTIONKEY_FILE=/run/secrets/kibana_security_encryption_key
+      - XPACK_REPORTING_ENCRYPTIONKEY_FILE=/run/secrets/kibana_reporting_encryption_key
+    secrets:
+      - kibana_system_password
+      - kibana_encryption_key
+      - kibana_security_encryption_key
+      - kibana_reporting_encryption_key
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export ELASTICSEARCH_PASSWORD="$$(cat /run/secrets/kibana_system_password)";
+        export XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY="$$(cat /run/secrets/kibana_encryption_key)";
+        export XPACK_SECURITY_ENCRYPTIONKEY="$$(cat /run/secrets/kibana_security_encryption_key)";
+        export XPACK_REPORTING_ENCRYPTIONKEY="$$(cat /run/secrets/kibana_reporting_encryption_key)";
+        exec /usr/local/bin/kibana-docker
+    ports:
+      - "5601:5601"
+    volumes:
+      - kibana_data:/usr/share/kibana/data
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - |
+          curl -sf 'http://localhost:5601/api/status' | grep -q '"level":"available"' || exit 1
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # ── APM Server 8.12 ──────────────────────────────────────────────────────────
+  apm-server:
+    image: elastic/apm-server:8.12.0
+    restart: unless-stopped
+    secrets:
+      - elastic_password
+      - apm_secret_token
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ELASTIC_PASSWORD="$$(cat /run/secrets/elastic_password)";
+        APM_TOKEN="$$(cat /run/secrets/apm_secret_token)";
+        exec /usr/share/apm-server/apm-server \
+          -E apm-server.host="0.0.0.0:8200" \
+          -E apm-server.secret_token="$${APM_TOKEN}" \
+          -E output.elasticsearch.hosts='["elasticsearch:9200"]' \
+          -E output.elasticsearch.username=elastic \
+          -E "output.elasticsearch.password=$${ELASTIC_PASSWORD}" \
+          -E apm-server.kibana.enabled=true \
+          -E apm-server.kibana.host="http://kibana:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/8200' 2>/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    depends_on:
+      kibana-setup:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  # ── MinIO ────────────────────────────────────────────────────────────────────
+  minio:
+    image: minio/minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-minioadmin}
+    secrets:
+      - minio_access_key
+      - minio_secret_key
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export MINIO_ROOT_USER="$$(cat /run/secrets/minio_access_key)";
+        export MINIO_ROOT_PASSWORD="$$(cat /run/secrets/minio_secret_key)";
+        exec /usr/bin/minio server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
+
+  # ── MinIO Setup (one-shot: bucket oluşturma) ──────────────────────────────────
+  minio-setup:
+    image: minio/mc
+    restart: "no"
+    secrets:
+      - minio_access_key
+      - minio_secret_key
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ACCESS_KEY="$$(cat /run/secrets/minio_access_key)";
+        SECRET_KEY="$$(cat /run/secrets/minio_secret_key)";
+
+        until mc alias set local http://minio:9000 "$${ACCESS_KEY}" "$${SECRET_KEY}"; do
+          echo "Waiting for MinIO..."; sleep 3;
+        done;
+
+        mc mb --ignore-existing local/${MINIO_BUCKET_PRIVATE:-cleanarcstack-private};
+        mc mb --ignore-existing local/${MINIO_BUCKET_PUBLIC:-cleanarcstack-public};
+
+        mc anonymous set download local/${MINIO_BUCKET_PUBLIC:-cleanarcstack-public};
+
+        echo "MinIO setup complete.";
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # ── API ──────────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: src/CleanArcStack.API/Dockerfile
+    restart: unless-stopped
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_HTTP_PORTS=8080
+      # ConnectionStrings__DefaultConnection is injected via Docker secret (AddKeyPerFile)
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__VirtualHost=${RABBITMQ_VHOST:-/}
+      - RabbitMQ__Username=${RABBITMQ_USERNAME:-guest}
+      - Redis__ConnectionString=redis:6379
+      - Elasticsearch__Uri=http://elasticsearch:9200
+      - Elasticsearch__Username=elastic
+      - Elasticsearch__IndexName=${ELASTICSEARCH_INDEX:-cleanarcstack-logs}
+      - MinIO__Endpoint=minio:9000
+      - MinIO__CdnBaseUrl=http://localhost:9080
+      - MinIO__UseSSL=false
+      - Telemetry__ApmServerUrl=http://apm-server:8200
+      - Telemetry__ServiceName=CleanArcStack.API
+      - Telemetry__ServiceVersion=1.0.0
+      - AllowedOrigins__0=${ALLOWED_ORIGIN_0:-http://localhost:3000}
+    secrets:
+      - ConnectionStrings__DefaultConnection
+      - Jwt__Secret
+      - RabbitMQ__Password
+      - Elasticsearch__Password
+      - MinIO__AccessKey
+      - MinIO__SecretKey
+      - Telemetry__ApmSecretToken
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      apm-server:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # ── Nginx ────────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "5001:80"
+      - "9080:9080"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - nginx_cache:/var/cache/nginx/minio
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      api:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - backend
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+  elasticsearch_data:
+  kibana_data:
+  minio_data:
+  nginx_cache:
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+networks:
+  backend:
+    driver: bridge
+
+# ── Secrets ───────────────────────────────────────────────────────────────────
+secrets:
+  postgres_password:
+    file: ${POSTGRES_PASSWORD_FILE:-./.secrets/postgres_password}
+  elastic_password:
+    file: ${ELASTIC_PASSWORD_FILE:-./.secrets/Elasticsearch__Password}
+  kibana_system_password:
+    file: ${KIBANA_SYSTEM_PASSWORD_FILE:-./.secrets/kibana_system_password}
+  kibana_encryption_key:
+    file: ${KIBANA_ENCRYPTION_KEY_FILE:-./.secrets/kibana_encryption_key}
+  kibana_security_encryption_key:
+    file: ${KIBANA_SECURITY_ENCRYPTION_KEY_FILE:-./.secrets/kibana_security_encryption_key}
+  kibana_reporting_encryption_key:
+    file: ${KIBANA_REPORTING_ENCRYPTION_KEY_FILE:-./.secrets/kibana_reporting_encryption_key}
+  rabbitmq_password:
+    file: ${RABBITMQ_PASSWORD_FILE:-./.secrets/RabbitMQ__Password}
+  minio_access_key:
+    file: ${MINIO_ACCESS_KEY_FILE:-./.secrets/MinIO__AccessKey}
+  minio_secret_key:
+    file: ${MINIO_SECRET_KEY_FILE:-./.secrets/MinIO__SecretKey}
+  apm_secret_token:
+    file: ${APM_SECRET_TOKEN_FILE:-./.secrets/Apm__SecretToken}
+  ConnectionStrings__DefaultConnection:
+    file: ${DB_CONNECTION_STRING_FILE:-./.secrets/ConnectionStrings__DefaultConnection}
+  Jwt__Secret:
+    file: ${JWT_SECRET_FILE:-./.secrets/Jwt__Secret}
+  RabbitMQ__Password:
+    file: ${RABBITMQ_PASSWORD_FILE:-./.secrets/RabbitMQ__Password}
+  Elasticsearch__Password:
+    file: ${ELASTIC_PASSWORD_FILE:-./.secrets/Elasticsearch__Password}
+  MinIO__AccessKey:
+    file: ${MINIO_ACCESS_KEY_FILE:-./.secrets/MinIO__AccessKey}
+  MinIO__SecretKey:
+    file: ${MINIO_SECRET_KEY_FILE:-./.secrets/MinIO__SecretKey}
+  Telemetry__ApmSecretToken:
+    file: ${TELEMETRY_APM_SECRET_TOKEN_FILE:-./.secrets/Telemetry__ApmSecretToken}
+
+

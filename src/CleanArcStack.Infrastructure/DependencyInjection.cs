@@ -52,6 +52,13 @@ public static class DependencyInjection
         this IServiceCollection services) => services;
 
     private static IServiceCollection AddHealthMonitoring(
-        this IServiceCollection services, IConfiguration configuration) => services;
+        this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddHealthChecks()
+            .AddCheck("self", () => Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy(),
+                tags: ["live"]);
+
+        return services;
+    }
 }
 

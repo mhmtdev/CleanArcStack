@@ -25,7 +25,6 @@ public sealed class ApiKeyAuthHandler(
         if (string.IsNullOrWhiteSpace(apiKey))
             return Task.FromResult(AuthenticateResult.NoResult());
 
-        // TODO: IApiKeyRepository üzerinden SHA-256 hash doğrulaması yapılacak.
         // Tam implementasyon Identity katmanı tamamlandığında buraya eklenir.
         // Geçici: NoResult döndürülür — anahtar doğrulanmaz, sadece pipeline geçer.
         return Task.FromResult(AuthenticateResult.NoResult());

@@ -1,4 +1,4 @@
-# CLAUDE.md — CleanArcStack (KresTakip)
+# CLAUDE.md — CleanArcStack
 
 ## Stack
 .NET 9 · Clean Architecture · PostgreSQL 16 (EF Core 9) · Redis · RabbitMQ + MassTransit · Elasticsearch 8 · MinIO (S3) · Serilog → ES · OpenTelemetry → Elastic APM · **Martinothamar/Mediator** (NOT MediatR) · FluentValidation · Mapster · Scalar (OpenAPI) · xUnit + FluentAssertions + NSubstitute + Testcontainers
@@ -36,7 +36,7 @@ Domain → Application → Infrastructure → API
 // src/CleanArcStack.API/DependencyInjection.cs
 services.AddMediator(options => options.ServiceLifetime = ServiceLifetime.Scoped);
 ```
-Application's `DependencyInjection.cs` only registers `IPipelineBehavior<,>` (as `AddScoped`) + `AddValidatorsFromAssembly`.
+Application's `DependencyInjection.cs` only registers `IPipelineBehavior<,>` (as **`AddScoped`**) + `AddValidatorsFromAssembly`.
 
 ### 2 — ConfigureAwait(false)
 - **Infrastructure layer**: required on **every** async call.
@@ -139,6 +139,8 @@ public sealed class Order : AggregateRoot
 
 ## Controller Pattern
 
+Controllers inherit `ApiControllerBase` which exposes `Sender` (typed `IMediator`) via lazy service locator — **do not inject `IMediator` via constructor** in standard controllers.
+
 ```csharp
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/[controller]")]
@@ -160,6 +162,13 @@ public sealed class OrdersController : ApiControllerBase
 }
 ```
 
+**Exception:** Controllers that need `TimeProvider` (e.g. for cookie expiry) may inject it via constructor:
+```csharp
+// AuthController is the only controller with constructor injection
+public sealed class AuthController(IHostEnvironment env, TimeProvider timeProvider) : ApiControllerBase
+```
+
+Rules:
 - No try/catch in controllers — `GlobalExceptionHandler` handles unhandled exceptions.
 - Always return `ApiResponse<T>` via base class helpers (`OkResponse`, `FromResult`, `PagedResponse`, `ErrorResponse`).
 - `[ApiVersion("1.0")]` on every controller.
@@ -172,26 +181,55 @@ public sealed class OrdersController : ApiControllerBase
 - **JWT access token** → response body, 1h lifetime, `ClockSkew = TimeSpan.Zero`
 - **Refresh token** → `HttpOnly; Secure; SameSite=Strict` cookie, path `/api/v1/auth`, **7-day lifetime** — never in response body; `Secure` relaxed in Development
 - **API keys** → stored as SHA-256 hex hash; `ApiKeyMiddleware` validates before JWT auth
-- Two schemes: `Bearer` (default) + `ApiKey` (`ApiKeyAuthHandler.SchemeName`)
+- Two schemes: `Bearer` (default) + `ApiKey` (`ApiKeyAuthHandler.SchemeName = "ApiKey"` — defined in `CleanArcStack.Infrastructure.Identity.ApiKeyAuthHandler`)
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | POST | `/api/v1/auth/login` | Anonymous | Token body + refreshToken cookie |
 | POST | `/api/v1/auth/register` | Anonymous | 201 + `{ userId }` |
-| POST | `/api/v1/auth/refresh` | Anonymous | Reads cookie — no body |
-| POST | `/api/v1/auth/revoke` | Bearer | Deletes cookie |
+| POST | `/api/v1/auth/refresh` | Anonymous | Reads cookie — no body param |
+| POST | `/api/v1/auth/revoke` | Bearer | Reads cookie, deletes it |
 | GET | `/api/v1/auth/me` | Bearer | Current user profile |
 
 ---
 
 ## Middleware Order (Program.cs)
 
-```
-UseExceptionHandler → UseForwardedHeaders → UseCors("ReactApp")
-→ UseMiddleware<CorrelationIdMiddleware> → security headers
-→ UseMiddleware<ApiKeyMiddleware> → UseHttpsRedirection (dev only)
-→ UseRateLimiter → UseAuthentication → UseAuthorization
-→ UseMiddleware<IdempotencyMiddleware> → MapControllers
+```csharp
+app.UseExceptionHandler();
+
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
+
+app.UseCors("ReactApp");
+app.UseMiddleware<CorrelationIdMiddleware>();
+
+// Inline security headers
+app.Use(async (ctx, next) => {
+    ctx.Response.Headers.Append("X-Content-Type-Options", "nosniff");
+    ctx.Response.Headers.Append("X-Frame-Options", "DENY");
+    ctx.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
+    await next();
+});
+
+app.UseMiddleware<ApiKeyMiddleware>();
+
+if (app.Environment.IsDevelopment())
+{
+    if (httpsEnabled)           // httpsEnabled = ASPNETCORE_URLS contains "https://"
+        app.UseHttpsRedirection();
+
+    app.MapScalarApiReference(options => ...);
+    app.MapOpenApi();
+}
+
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseMiddleware<IdempotencyMiddleware>();
+app.MapControllers();
 ```
 
 **Do not reorder.** CORS must precede ApiKeyMiddleware so `OPTIONS` preflight passes without an API key.
@@ -218,6 +256,14 @@ Outermost → innermost execution order:
 3. `PerformanceBehavior`
 4. `CachingBehavior` — only applies to queries implementing `ICacheQuery`
 
+Registration in `Application/DependencyInjection.cs`:
+```csharp
+services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
+services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+services.AddScoped(typeof(IPipelineBehavior<,>), typeof(PerformanceBehavior<,>));
+services.AddScoped(typeof(IPipelineBehavior<,>), typeof(CachingBehavior<,>));
+```
+
 Cacheable query:
 ```csharp
 public sealed record GetOrderByIdQuery(Guid OrderId)
@@ -237,6 +283,23 @@ public sealed record GetOrderByIdQuery(Guid OrderId)
 - Strongly typed IDs need `HasConversion`.
 - Read queries: **`AsNoTracking()` — no exceptions**.
 - `IUnitOfWork.SaveChangesAsync` dispatches domain events before committing.
+
+---
+
+## Common Interfaces (Application layer)
+
+```
+src/CleanArcStack.Application/Common/Interfaces/
+├── IApiKeyService.cs      # API key validation
+├── IAuthService.cs        # login / register / refresh / revoke
+├── ICacheQuery.cs         # marker for CachingBehavior
+├── ICacheService.cs       # Redis abstraction
+├── ICurrentUser.cs        # current authenticated user context
+├── IEmailService.cs       # email sending abstraction
+├── ISearchService.cs      # Elasticsearch abstraction
+├── IStorageService.cs     # MinIO / S3 abstraction
+└── ITokenService.cs       # JWT generation
+```
 
 ---
 
@@ -283,13 +346,14 @@ Sensitive values in `.secrets/` (one value per file, no trailing newline):
 .secrets/Elasticsearch__Password
 .secrets/MinIO__AccessKey
 .secrets/MinIO__SecretKey
-.secrets/Apm__SecretToken               # APM Server container
+.secrets/Apm__SecretToken               # APM Server container reads this
 .secrets/Telemetry__ApmSecretToken      # API container — must equal Apm__SecretToken
 ```
 
-`Program.cs` loads `.secrets/` (repo root, local dev), then `/run/secrets` (Docker). Never put secrets in `.env` or `appsettings.json`.
+`Program.cs` loads `.secrets/` by walking up from the working directory (local dev), then `/run/secrets` (Docker). Never put secrets in `.env` or `appsettings.json`.
 
-> `Telemetry__ApmSecretToken` maps to `Telemetry:ApmSecretToken`. Using `Apm__SecretToken` for the API maps to `Apm:SecretToken` (wrong key).
+> `Telemetry__ApmSecretToken` maps to `Telemetry:ApmSecretToken` → `TelemetrySettings.ApmSecretToken`.  
+> Using `Apm__SecretToken` for the API would map to `Apm:SecretToken` (wrong key — token never sent).
 
 ---
 
@@ -325,7 +389,7 @@ docker compose up -d --build api
 # Kibana APM: http://localhost:5601 → Observability → APM
 ```
 
-On startup: `MigrateAsync()` runs automatically, then `RoleSeeder` + `ApiKeySeeder`.
+On startup: `db.Database.MigrateAsync()` runs automatically, then `RoleSeeder.SeedAsync` + `ApiKeySeeder.SeedAsync`.
 
 `Program.cs` ends with `public partial class Program;` — required for `WebApplicationFactory<Program>` in integration tests.
 
@@ -347,18 +411,21 @@ On startup: `MigrateAsync()` runs automatically, then `RoleSeeder` + `ApiKeySeed
 
 | File | Purpose |
 |---|---|
-| `src/CleanArcStack.API/Program.cs` | Startup · secrets loading · middleware order · `public partial class Program;` |
-| `src/CleanArcStack.API/DependencyInjection.cs` | `AddMediator` · CORS · rate limiter · health-checks UI |
-| `src/CleanArcStack.Infrastructure/DependencyInjection.cs` | All infrastructure registrations |
+| `src/CleanArcStack.API/Program.cs` | Startup · secrets loading · middleware pipeline · `public partial class Program;` |
+| `src/CleanArcStack.API/DependencyInjection.cs` | `AddMediator(ServiceLifetime.Scoped)` · CORS · rate limiter · health-checks UI |
+| `src/CleanArcStack.Infrastructure/DependencyInjection.cs` | All infrastructure registrations (persistence, identity, auth, messaging, caching, search, storage, OTel, health) |
 | `src/CleanArcStack.Application/DependencyInjection.cs` | Pipeline behaviors (`AddScoped`) · `AddValidatorsFromAssembly` |
-| `src/CleanArcStack.API/Controllers/ApiControllerBase.cs` | `OkResponse` · `ErrorResponse` · `FromResult` · `PagedResponse` |
-| `src/CleanArcStack.API/Controllers/AuthController.cs` | Cookie handling pattern for refresh/revoke |
+| `src/CleanArcStack.API/Controllers/ApiControllerBase.cs` | `Sender` (lazy IMediator) · `OkResponse` · `ErrorResponse` · `FromResult` · `PagedResponse` |
+| `src/CleanArcStack.API/Controllers/AuthController.cs` | Cookie handling pattern for refresh/revoke · `IHostEnvironment` + `TimeProvider` injection |
 | `src/CleanArcStack.API/Common/ApiResponse.cs` | `ApiResponse<T>` · `ApiError` · `PaginationMeta` |
-| `src/CleanArcStack.Application/Common/Models/Result.cs` | Result pattern |
+| `src/CleanArcStack.Application/Common/Models/Result.cs` | Result pattern (`Result<T>` + non-generic `Result`) |
+| `src/CleanArcStack.Application/Common/Interfaces/` | All application-level service interfaces |
 | `src/CleanArcStack.Application/Features/Auth/` | Auth commands · errors · DTOs |
-| `src/CleanArcStack.Infrastructure/Persistence/Configurations/` | EF Core entity configs |
-| `src/CleanArcStack.Infrastructure/Settings/TelemetrySettings.cs` | OTel/APM settings |
-| `tests/CleanArcStack.Unit.Tests/Common/ArchitectureTests.cs` | Architecture validation tests |
+| `src/CleanArcStack.Infrastructure/Identity/ApiKeyAuthHandler.cs` | Auth handler — `SchemeName = "ApiKey"` used in DI registration |
+| `src/CleanArcStack.Infrastructure/Persistence/Configurations/` | EF Core entity configs (strongly-typed ID conversions, indexes) |
+| `src/CleanArcStack.Infrastructure/Persistence/Seeders/` | `RoleSeeder` + `ApiKeySeeder` — run on every startup |
+| `src/CleanArcStack.Infrastructure/Settings/TelemetrySettings.cs` | OTel/APM settings · `Enabled` = `!string.IsNullOrWhiteSpace(ApmServerUrl)` |
+| `tests/CleanArcStack.Unit.Tests/Common/ArchitectureTests.cs` | Architecture validation tests (NetArchTest) |
 | `tests/CleanArcStack.Integration.Tests/Infrastructure/IntegrationTestFixture.cs` | Testcontainers fixture |
 
 ---

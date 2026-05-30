@@ -199,22 +199,13 @@ public static class OrderErrors
 
 Interfaces only — no implementation in Domain.
 
-### Generic Base Repository
-
-```csharp
-public interface IRepository<TEntity> where TEntity : BaseEntity
-{
-    Task<TEntity?> GetByIdAsync(Guid id, CancellationToken ct = default);
-    Task<IReadOnlyList<TEntity>> GetAllAsync(CancellationToken ct = default);
-    Task AddAsync(TEntity entity, CancellationToken ct = default);
-    void Update(TEntity entity);
-    void Remove(TEntity entity);
-}
-```
+**No generic `IRepository<TEntity>`** — this project uses entity-specific repository interfaces only.
+A generic base would leak EF Core concerns and encourage incomplete abstractions.
 
 ### Entity-Specific Repositories
 
-Define a dedicated interface for each aggregate root. Add only the query methods that the aggregate actually requires.
+Define a dedicated interface for each aggregate root. Add **only** the query methods that the aggregate
+actually requires — keep them minimal.
 
 ```csharp
 public interface IOrderRepository
@@ -227,10 +218,42 @@ public interface IOrderRepository
 }
 ```
 
+Identity entities that extend `IdentityUser<Guid>` (e.g. `AppUser`) also get their own repository
+interface. Because Identity ships its own management API (`UserManager<T>`), these repositories may
+expose role-query helpers alongside standard CRUD:
+
+```csharp
+public interface IUserRepository
+{
+    Task<AppUser?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    Task<AppUser?> GetByEmailAsync(string email, CancellationToken ct = default);
+    Task<AppUser?> GetByRefreshTokenAsync(string refreshToken, CancellationToken ct = default);
+    Task<IReadOnlyList<string>> GetRolesAsync(AppUser user, CancellationToken ct = default);
+    /// <summary>
+    /// Adds the token directly to the DbSet to avoid ConcurrencyStamp conflicts
+    /// caused by Identity's own SaveChangesAsync calls.
+    /// </summary>
+    void AddRefreshToken(RefreshToken token);
+    void Update(AppUser user);
+}
+
+public interface IApiKeyRepository
+{
+    Task<ApiKey?> GetByKeyHashAsync(string keyHash, CancellationToken ct = default);
+    Task<bool> ExistsByClientTypeAsync(string clientType, CancellationToken ct = default);
+    Task<IReadOnlyList<ApiKey>> GetByClientTypesAsync(
+        IReadOnlyList<string> clientTypes, CancellationToken ct = default);
+    void Add(ApiKey apiKey);
+    void Remove(ApiKey apiKey);
+    void RemoveRange(IEnumerable<ApiKey> apiKeys);
+}
+```
+
 Rules:
 - `void Add/Update/Remove` (not async) — changes are flushed by `IUnitOfWork.SaveChangesAsync`.
 - Return `IReadOnlyList<T>` from collection queries — never `List<T>`.
 - Keep query methods minimal; rich queries belong in Infrastructure projections.
+- Application handlers must **never** inject `UserManager<AppUser>` or `AppDbContext` directly — use `IUserRepository`.
 
 ---
 

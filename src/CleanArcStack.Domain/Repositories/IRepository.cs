@@ -1,14 +1,5 @@
-using CleanArcStack.Domain.Common;
-
+// Generic repository intentionally removed.
+// Bu projede her aggregate için ayrı repository interface'i kullanılır.
+// Bkz: IUserRepository, IApiKeyRepository
 namespace CleanArcStack.Domain.Repositories;
-
-/// <summary>Genel repository arayüzü — tüm aggregate'ler için temel CRUD operasyonları.</summary>
-public interface IRepository<TEntity> where TEntity : BaseEntity
-{
-    Task<TEntity?> GetByIdAsync(Guid id, CancellationToken ct = default);
-    Task<IReadOnlyList<TEntity>> GetAllAsync(CancellationToken ct = default);
-    Task AddAsync(TEntity entity, CancellationToken ct = default);
-    void Update(TEntity entity);
-    void Remove(TEntity entity);
-}
 

@@ -1,13 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
 using CleanArcStack.Application.Common.Interfaces;
-using CleanArcStack.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
+using CleanArcStack.Domain.Repositories;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace CleanArcStack.Infrastructure.Identity;
 
-public sealed class ApiKeyService(AppDbContext dbContext, IMemoryCache cache) : IApiKeyService
+public sealed class ApiKeyService(IApiKeyRepository apiKeyRepository, IMemoryCache cache) : IApiKeyService
 {
     private const string NegativeCachePrefix = "apikey:invalid:";
     private static readonly TimeSpan NegativeCacheDuration = TimeSpan.FromMinutes(5);
@@ -16,13 +15,13 @@ public sealed class ApiKeyService(AppDbContext dbContext, IMemoryCache cache) : 
     {
         var hash = ComputeHash(rawKey);
 
-        // Negative cache — prevent DB hammering on invalid keys
+        // Negative cache — geçersiz anahtarlar için DB'ye tekrar sorgu atmayı önler
         if (cache.TryGetValue(NegativeCachePrefix + hash, out _))
             return false;
 
-        var apiKey = await dbContext.ApiKeys
-            .AsNoTracking()
-            .FirstOrDefaultAsync(k => k.KeyHash == hash, cancellationToken);
+        var apiKey = await apiKeyRepository
+            .GetByKeyHashAsync(hash, cancellationToken)
+            .ConfigureAwait(false);
 
         if (apiKey is null || !apiKey.IsValid)
         {
@@ -36,9 +35,9 @@ public sealed class ApiKeyService(AppDbContext dbContext, IMemoryCache cache) : 
     public async Task<string?> GetClientTypeAsync(string rawKey, CancellationToken cancellationToken = default)
     {
         var hash = ComputeHash(rawKey);
-        var apiKey = await dbContext.ApiKeys
-            .AsNoTracking()
-            .FirstOrDefaultAsync(k => k.KeyHash == hash, cancellationToken);
+        var apiKey = await apiKeyRepository
+            .GetByKeyHashAsync(hash, cancellationToken)
+            .ConfigureAwait(false);
 
         return apiKey?.IsValid == true ? apiKey.ClientType : null;
     }

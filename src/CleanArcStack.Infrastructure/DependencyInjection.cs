@@ -5,6 +5,7 @@ using CleanArcStack.Domain.Repositories;
 using CleanArcStack.Infrastructure.Caching;
 using CleanArcStack.Infrastructure.Identity;
 using CleanArcStack.Infrastructure.Persistence;
+using CleanArcStack.Infrastructure.Persistence.Repositories;
 using CleanArcStack.Infrastructure.Search;
 using CleanArcStack.Infrastructure.Settings;
 using CleanArcStack.Infrastructure.Storage;
@@ -62,6 +63,8 @@ public static class DependencyInjection
                     errorCodesToAdd: null)));
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
 
         return services;
     }

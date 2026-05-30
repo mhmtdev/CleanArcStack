@@ -86,6 +86,8 @@ cd CleanArcStack
 
 All sensitive values live in `.secrets/` — never in `.env` or `appsettings.json`.
 
+> 💡 **Quickest way:** run `chmod +x setup-secrets.sh && ./setup-secrets.sh` — generates all required files with random values in one step. Use the manual commands below only if you need custom values.
+
 ```bash
 mkdir -p .secrets
 

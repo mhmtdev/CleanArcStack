@@ -25,6 +25,129 @@ Implements all Application/Domain interfaces. Never expose infrastructure types 
 - MassTransit Outbox is mandatory — never publish integration events directly from command handlers.
 - Always run `MigrateAsync()` in real environments; never `EnsureCreated()`.
 - Migration naming: `{YYYYMMDD}_{PascalCaseDescription}`.
+- **No generic `IRepository<TEntity>`** — use entity-specific repository interfaces (see Domain instructions).
+- Repository implementations are `internal sealed` — never exposed outside Infrastructure.
+- `AppDbContext` must **not** be injected into Application handlers or service constructors outside of Infrastructure.
+
+---
+
+## Repository Implementation Pattern
+
+Each repository is `internal sealed`, lives in `Persistence/Repositories/`, and implements the matching Domain interface.
+`ConfigureAwait(false)` is mandatory on every async call.
+
+```csharp
+internal sealed class OrderRepository(AppDbContext dbContext) : IOrderRepository
+{
+    public async Task<Order?> GetByIdAsync(OrderId id, CancellationToken ct = default)
+        => await dbContext.Orders
+            .AsNoTracking()
+            .FirstOrDefaultAsync(o => o.Id == id, ct)
+            .ConfigureAwait(false);
+
+    public async Task<bool> ExistsAsync(OrderId id, CancellationToken ct = default)
+        => await dbContext.Orders
+            .AsNoTracking()
+            .AnyAsync(o => o.Id == id, ct)
+            .ConfigureAwait(false);
+
+    public void Add(Order order) => dbContext.Orders.Add(order);
+    public void Update(Order order) => dbContext.Orders.Update(order);
+    public void Remove(Order order) => dbContext.Orders.Remove(order);
+}
+```
+
+Identity entities (`AppUser`) are special — their repository wraps both `UserManager<AppUser>` and
+`AppDbContext`. The `AddRefreshToken` method inserts directly into the `RefreshToken` DbSet (bypassing
+the navigation property) to avoid ConcurrencyStamp conflicts caused by Identity's own `SaveChangesAsync`.
+
+```csharp
+internal sealed class UserRepository(
+    AppDbContext dbContext,
+    UserManager<AppUser> userManager) : IUserRepository
+{
+    public async Task<AppUser?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => await dbContext.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == id, ct)
+            .ConfigureAwait(false);
+
+    public async Task<AppUser?> GetByEmailAsync(string email, CancellationToken ct = default)
+        => await userManager.FindByEmailAsync(email).ConfigureAwait(false);
+
+    public async Task<AppUser?> GetByRefreshTokenAsync(string token, CancellationToken ct = default)
+        => await dbContext.Users
+            .Include(u => u.RefreshTokens)
+            .FirstOrDefaultAsync(u => u.RefreshTokens.Any(rt => rt.Token == token), ct)
+            .ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<string>> GetRolesAsync(AppUser user, CancellationToken ct = default)
+    {
+        var roles = await userManager.GetRolesAsync(user).ConfigureAwait(false);
+        return [.. roles];
+    }
+
+    public void AddRefreshToken(RefreshToken token) => dbContext.Set<RefreshToken>().Add(token);
+    public void Update(AppUser user) => dbContext.Users.Update(user);
+}
+```
+
+### Repository DI Registration
+
+Repositories are registered inside `AddPersistence` alongside `IUnitOfWork`:
+
+```csharp
+private static IServiceCollection AddPersistence(
+    this IServiceCollection services, IConfiguration configuration)
+{
+    // ... DbContext registration ...
+
+    services.AddScoped<IUnitOfWork, UnitOfWork>();
+    services.AddScoped<IUserRepository, UserRepository>();
+    services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
+    // add new repositories here as features grow
+
+    return services;
+}
+```
+
+---
+
+## UnitOfWork — Domain Event Dispatch
+
+`UnitOfWork` collects domain events from all tracked `AggregateRoot` entities, clears them **before**
+saving (prevents re-dispatch on EF Core retry), saves changes, then publishes the events via `IPublisher`.
+
+```csharp
+public sealed class UnitOfWork(AppDbContext dbContext, IPublisher publisher) : IUnitOfWork
+{
+    public async Task<int> SaveChangesAsync(CancellationToken ct = default)
+    {
+        // Gather and clear before save — avoids double-dispatch on retry
+        var aggregates = dbContext.ChangeTracker
+            .Entries<AggregateRoot>()
+            .Where(e => e.Entity.DomainEvents.Count > 0)
+            .Select(e => e.Entity)
+            .ToList();
+
+        var domainEvents = aggregates.SelectMany(a => a.DomainEvents).ToList();
+        aggregates.ForEach(a => a.ClearDomainEvents());
+
+        var result = await dbContext.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        // Dispatch after successful commit
+        foreach (var domainEvent in domainEvents)
+            await publisher.Publish(domainEvent, ct).ConfigureAwait(false);
+
+        return result;
+    }
+}
+```
+
+Rules:
+- All Infrastructure services must call `IUnitOfWork.SaveChangesAsync` — **never** `dbContext.SaveChangesAsync` directly.
+- `AppDbContext` exception: `Seeders` may use `AppDbContext` directly since they run outside the DI-managed `IUnitOfWork` scope (startup utility, no domain events expected).
+- `IPublisher` is from `Mediator.Abstractions` — already a dependency of Infrastructure.
 
 ---
 

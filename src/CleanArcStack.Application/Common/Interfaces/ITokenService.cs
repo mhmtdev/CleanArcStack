@@ -9,7 +9,7 @@ namespace CleanArcStack.Application.Common.Interfaces;
 public interface ITokenService
 {
     /// <summary>Generates a signed JWT access token for the given user and roles.</summary>
-    string GenerateAccessToken(AppUser user, IList<string> roles);
+    string GenerateAccessToken(AppUser user, IReadOnlyList<string> roles);
 
     /// <summary>Generates a cryptographically random refresh token string.</summary>
     string GenerateRefreshToken();

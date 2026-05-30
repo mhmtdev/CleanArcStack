@@ -14,7 +14,7 @@ public sealed class JwtTokenService(IOptions<JwtSettings> jwtOptions, TimeProvid
 {
     private JwtSettings Jwt => jwtOptions.Value;
 
-    public string GenerateAccessToken(AppUser user, IList<string> roles)
+    public string GenerateAccessToken(AppUser user, IReadOnlyList<string> roles)
     {
         var claims = new List<Claim>
         {

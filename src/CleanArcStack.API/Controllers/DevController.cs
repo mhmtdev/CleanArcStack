@@ -1,5 +1,5 @@
 using Asp.Versioning;
-using CleanArcStack.Infrastructure.Persistence;
+using CleanArcStack.Domain.Repositories;
 using CleanArcStack.Infrastructure.Persistence.Seeders;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -15,7 +15,8 @@ namespace CleanArcStack.API.Controllers;
 [AllowAnonymous]
 public sealed class DevController(
     IWebHostEnvironment env,
-    AppDbContext dbContext
+    IApiKeyRepository apiKeyRepository,
+    IUnitOfWork unitOfWork
 ) : ApiControllerBase
 {
     /// <summary>
@@ -28,7 +29,7 @@ public sealed class DevController(
         if (!env.IsDevelopment())
             return NotFound();
 
-        var results = await ApiKeySeeder.RegenerateAsync(dbContext);
+        var results = await ApiKeySeeder.RegenerateAsync(apiKeyRepository, unitOfWork);
 
         var response = results.Select(r => new
         {

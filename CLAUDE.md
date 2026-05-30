@@ -282,7 +282,30 @@ public sealed record GetOrderByIdQuery(Guid OrderId)
 - All configs auto-discovered: `modelBuilder.ApplyConfigurationsFromAssembly(...)` in `OnModelCreating`.
 - Strongly typed IDs need `HasConversion`.
 - Read queries: **`AsNoTracking()` — no exceptions**.
-- `IUnitOfWork.SaveChangesAsync` dispatches domain events before committing.
+- `IUnitOfWork.SaveChangesAsync` dispatches domain events from `AggregateRoot` entities after each successful save.
+
+---
+
+## Repository Pattern
+
+**No generic `IRepository<TEntity>`** — this project uses entity-specific repository interfaces only.
+
+```
+Domain/Repositories/
+├── IUnitOfWork.cs          — SaveChangesAsync (collects + dispatches AggregateRoot domain events)
+├── IUserRepository.cs      — AppUser CRUD + roles + refresh token insertion
+└── IApiKeyRepository.cs    — API key hash lookup / management
+
+Infrastructure/Persistence/Repositories/
+├── UserRepository.cs       — wraps UserManager<AppUser> + AppDbContext (internal sealed)
+└── ApiKeyRepository.cs     — wraps AppDbContext.ApiKeys (internal sealed)
+```
+
+Rules:
+- Application handlers **must not** inject `UserManager<AppUser>` or `AppDbContext` directly — use `IUserRepository`.
+- All Infrastructure services call `IUnitOfWork.SaveChangesAsync` — **never** `dbContext.SaveChangesAsync` directly.
+- `ITokenService.GenerateAccessToken` accepts `IReadOnlyList<string>` — never `IList<string>`.
+- New aggregate → new `I{Entity}Repository` in Domain + implementation in `Infrastructure/Persistence/Repositories/` + registration in `AddPersistence`.
 
 ---
 
@@ -337,22 +360,50 @@ src/CleanArcStack.Application/Common/Interfaces/
 
 ## Secrets Management
 
-Sensitive values in `.secrets/` (one value per file, no trailing newline):
+Sensitive values in `.secrets/` (one value per file, **no trailing newline**) — never in `.env` or `appsettings.json`.
+
+**Quickest setup:** `chmod +x setup-secrets.sh && ./setup-secrets.sh` — generates all files with random values.
+
+Full list of required `.secrets/` files:
 
 ```
-.secrets/Jwt__Secret
-.secrets/ConnectionStrings__DefaultConnection
+# PostgreSQL
+.secrets/postgres_password                      # used by postgres container
+
+# Connection strings
+.secrets/ConnectionStrings__DefaultConnection   # local dev  (Host=localhost;...)
+.secrets/ConnectionStrings__DefaultConnection.docker  # API container (Host=postgres;...)
+
+# JWT
+.secrets/Jwt__Secret                            # min 32 chars
+
+# RabbitMQ
 .secrets/RabbitMQ__Password
-.secrets/Elasticsearch__Password
+
+# Elasticsearch / Kibana
+.secrets/Elasticsearch__Password               # elastic superuser password
+.secrets/kibana_system_password                # kibana_system built-in user
+.secrets/kibana_encryption_key                 # xpack.encryptedSavedObjects.encryptionKey
+.secrets/kibana_security_encryption_key        # xpack.security.encryptionKey
+.secrets/kibana_reporting_encryption_key       # xpack.reporting.encryptionKey
+
+# MinIO
 .secrets/MinIO__AccessKey
 .secrets/MinIO__SecretKey
-.secrets/Apm__SecretToken               # APM Server container reads this
-.secrets/Telemetry__ApmSecretToken      # API container — must equal Apm__SecretToken
+
+# APM — both files must contain the same value
+.secrets/Apm__SecretToken                      # APM Server container reads via shell export
+.secrets/Telemetry__ApmSecretToken             # API container reads via AddKeyPerFile
 ```
 
-`Program.cs` loads `.secrets/` by walking up from the working directory (local dev), then `/run/secrets` (Docker). Never put secrets in `.env` or `appsettings.json`.
+`Program.cs` loads `.secrets/` by walking up from the working directory (`FindSecretsDirectory`) for local dev, then `/run/secrets` for Docker (`AddKeyPerFile`). Never put secrets in `.env` or `appsettings.json`.
 
-> `Telemetry__ApmSecretToken` maps to `Telemetry:ApmSecretToken` → `TelemetrySettings.ApmSecretToken`.  
+> **Kibana secrets** (`kibana_system_password`, `kibana_encryption_key`, `kibana_security_encryption_key`,
+> `kibana_reporting_encryption_key`) are consumed exclusively by Docker containers — the API never reads them directly.
+> They are still required for `docker compose up` to succeed.
+
+> `Apm__SecretToken` and `Telemetry__ApmSecretToken` must contain the **same value**.
+> `Telemetry__ApmSecretToken` maps to `Telemetry:ApmSecretToken` → `TelemetrySettings.ApmSecretToken`.
 > Using `Apm__SecretToken` for the API would map to `Apm:SecretToken` (wrong key — token never sent).
 
 ---
@@ -360,6 +411,9 @@ Sensitive values in `.secrets/` (one value per file, no trailing newline):
 ## Developer Workflows
 
 ```bash
+# One-time secrets setup (generates all .secrets/ files with random values)
+chmod +x setup-secrets.sh && ./setup-secrets.sh
+
 # Build
 dotnet build CleanArcStack.sln
 
@@ -421,9 +475,14 @@ On startup: `db.Database.MigrateAsync()` runs automatically, then `RoleSeeder.Se
 | `src/CleanArcStack.Application/Common/Models/Result.cs` | Result pattern (`Result<T>` + non-generic `Result`) |
 | `src/CleanArcStack.Application/Common/Interfaces/` | All application-level service interfaces |
 | `src/CleanArcStack.Application/Features/Auth/` | Auth commands · errors · DTOs |
+| `src/CleanArcStack.Infrastructure/Identity/AuthService.cs` | Uses `IUserRepository` + `IUnitOfWork` — no direct `AppDbContext` |
+| `src/CleanArcStack.Infrastructure/Identity/ApiKeyService.cs` | Uses `IApiKeyRepository` — no direct `AppDbContext` |
 | `src/CleanArcStack.Infrastructure/Identity/ApiKeyAuthHandler.cs` | Auth handler — `SchemeName = "ApiKey"` used in DI registration |
+| `src/CleanArcStack.Infrastructure/Persistence/UnitOfWork.cs` | `SaveChangesAsync` + domain event dispatch via `IPublisher` |
+| `src/CleanArcStack.Infrastructure/Persistence/Repositories/` | `UserRepository`, `ApiKeyRepository` — `internal sealed` implementations |
+| `src/CleanArcStack.Domain/Repositories/` | `IUnitOfWork`, `IUserRepository`, `IApiKeyRepository` interfaces |
 | `src/CleanArcStack.Infrastructure/Persistence/Configurations/` | EF Core entity configs (strongly-typed ID conversions, indexes) |
-| `src/CleanArcStack.Infrastructure/Persistence/Seeders/` | `RoleSeeder` + `ApiKeySeeder` — run on every startup |
+| `src/CleanArcStack.Infrastructure/Persistence/Seeders/` | `RoleSeeder` + `ApiKeySeeder` — use `IApiKeyRepository` + `IUnitOfWork` |
 | `src/CleanArcStack.Infrastructure/Settings/TelemetrySettings.cs` | OTel/APM settings · `Enabled` = `!string.IsNullOrWhiteSpace(ApmServerUrl)` |
 | `tests/CleanArcStack.Unit.Tests/Common/ArchitectureTests.cs` | Architecture validation tests (NetArchTest) |
 | `tests/CleanArcStack.Integration.Tests/Infrastructure/IntegrationTestFixture.cs` | Testcontainers fixture |
